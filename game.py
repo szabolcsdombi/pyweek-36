@@ -1,91 +1,89 @@
-import io
 import math
-import pickle
+import os
 import random
 import struct
+import sys
 
 import glm
-import webapp
-import webgl
-import zengl
+import moderngl
+import pygame
 
-with open('assets.pickle', 'rb') as f:
-    assets = pickle.load(f)
+window_width, window_height = pygame.display.get_window_size()
+data = os.path.join(os.path.dirname(__file__), 'data')
+
+pygame.mixer.init()
+
+KEYS = {
+    pygame.K_a: 'left',
+    pygame.K_d: 'right',
+    pygame.K_w: 'up',
+    pygame.K_s: 'down',
+    pygame.K_LEFT: 'left',
+    pygame.K_RIGHT: 'right',
+    pygame.K_UP: 'up',
+    pygame.K_DOWN: 'down',
+    pygame.K_q: 'turn_left',
+    pygame.K_e: 'turn_right',
+    pygame.K_RETURN: 'confirm',
+    pygame.K_ESCAPE: 'escape',
+    pygame.K_BACKSPACE: 'escape',
+    pygame.K_SPACE: 'shoot',
+}
 
 
-def load_score():
-    return webapp.load_score()
-
-
-def save_score(score):
-    webapp.save_score(score)
-
-
-class Window:
+class UserInput:
     def __init__(self):
-        self.loader = webgl.Loader()
-        self.size = (1920, 1080)
-        self.aspect = 16.0 / 9.0
-        self.mouse = (0.0, 0.0)
-        self.keymap = {
-            'left': 1,
-            'right': 2,
-            'up': 3,
-            'down': 4,
-            'turn_left': 5,
-            'turn_right': 6,
-            'space': 7,
-            'escape': 8,
-            'shoot': 9,
-        }
-
-    def update(self):
-        self.mouse = webapp.mouse()
+        self.keys = set()
+        self.prev_keys = set()
+        self.mouse = [0, 0]
+        self.any_input = False
+        self.dragging = False
 
     def key_pressed(self, key):
-        return webapp.key_pressed(self.keymap[key])
+        return key in self.keys and key not in self.prev_keys
 
     def key_down(self, key):
-        return webapp.key_down(self.keymap[key])
+        return key in self.keys
 
 
-def load_audio(name):
-    import wave
-    with wave.open(io.BytesIO(assets['Audio'][name])) as w:
-        return webapp.load_audio(w.readframes(w.getnframes()))
+user_input = UserInput()
 
 
 class Speaker:
     def __init__(self):
-        self.intro = load_audio('Intro')
-        self.music = load_audio('Music')
-        self.hover = load_audio('Engine')
-        self.beam = load_audio('Beam')
-        self.explosion = load_audio('Explosion')
-        self.canister = load_audio('Canister')
-
-        self.update = lambda: None
-
-    def play_intro(self):
-        webapp.play_audio(self.intro)
-
-    def play_music(self):
-        webapp.play_audio(self.music)
-
-    def play_hover(self):
-        webapp.play_audio(self.hover)
-
-    def play_beam(self):
-        webapp.play_audio(self.beam)
-
-    def play_explosion(self):
-        webapp.play_audio(self.explosion)
-
-    def play_canister(self):
-        webapp.play_audio(self.canister)
+        self.intro = pygame.mixer.Sound(os.path.join(data, 'impact-prelude.ogg'))
+        self.music = pygame.mixer.Sound(os.path.join(data, 'beauty-flow.ogg'))
+        self.hover = pygame.mixer.Sound(os.path.join(data, 'spaceEngine_002.ogg'))
+        self.beam = pygame.mixer.Sound(os.path.join(data, 'laserSmall_003.ogg'))
+        self.explosion = pygame.mixer.Sound(os.path.join(data, 'explosionCrunch_001.ogg'))
+        self.canister = pygame.mixer.Sound(os.path.join(data, 'forceField_003.ogg'))
+        self.players = []
 
     def reset(self):
-        webapp.reset_audio()
+        for player in self.players:
+            player.stop()
+        self.players = []
+
+    def update(self):
+        self.players = [player for player in self.players if player and player.get_busy()]
+
+    def play_intro(self):
+        self.players.append(self.intro.play())
+
+    def play_music(self):
+        self.players.append(self.music.play())
+
+    def play_hover(self):
+        self.players.append(self.hover.play())
+
+    def play_beam(self):
+        self.players.append(self.beam.play())
+
+    def play_explosion(self):
+        self.players.append(self.explosion.play())
+
+    def play_canister(self):
+        self.players.append(self.canister.play())
 
 
 def rotate(forward, upward, yaw, pitch, roll):
@@ -134,14 +132,74 @@ def smoothstep(edge0, edge1, x):
     return t * t * (3.0 - 2.0 * t)
 
 
-window = Window()
+def load_score():
+    if sys.platform == 'emscripten':
+        import js
+        return int(js.localStorage.getItem('pyweek-36-score') or 0)
+    try:
+        with open(os.path.join(os.path.dirname(__file__), 'score.txt')) as f:
+            return int(f.read().strip())
+    except:
+        return 0
+
+
+def save_score(score):
+    if sys.platform == 'emscripten':
+        import js
+        js.localStorage.setItem('pyweek-36-score', str(score))
+        return
+    try:
+        with open(os.path.join(os.path.dirname(__file__), 'score.txt'), 'w') as f:
+            print(score, file=f)
+    except:
+        pass
+
+
+OBJECTS = [
+    ('SpaceShip0', 0, 840),
+    ('SpaceShip1', 840, 810),
+    ('SpaceShip2', 1650, 876),
+    ('SpaceShip3', 2526, 966),
+    ('SpaceShip4', 3492, 792),
+    ('SpaceShip5', 4284, 1140),
+    ('SpaceShip6', 5424, 1152),
+    ('SpaceShip7', 6576, 840),
+    ('Canister', 7416, 372),
+    ('Base', 7788, 10950),
+    ('Rocket1', 18738, 2574),
+    ('Rocket2', 21312, 2853),
+]
+
+UI_SPRITES = {
+    'SpaceShip1': ((30, 30), (0.9365234375, 0.0185546875, 0.9970703125, 0.0791015625)),
+    'SpaceShip2': ((20, 16), (0.9365234375, 0.1162109375, 0.9775390625, 0.1494140625)),
+    'Canister': ((10, 10), (0.9365234375, 0.1943359375, 0.9580078125, 0.2158203125)),
+    'Minimap': ((230, 230), (0.0029296875, 0.0029296875, 0.4541015625, 0.4541015625)),
+    'MinimapBorder': ((240, 240), (0.4599609375, 0.0029296875, 0.9306640625, 0.4736328125)),
+}
+
+
+def load_bytes(name):
+    with open(os.path.join(data, name), 'rb') as f:
+        return f.read()
+
+
+def load_image(name):
+    return pygame.image.tobytes(pygame.image.load(os.path.join(data, name)), 'RGBA', True)
+
 speaker = Speaker()
+ctx = moderngl.get_context()
+ctx.screen.size = (window_width, window_height)
 
-ctx = zengl.context(window.loader)
+for name in os.listdir(os.path.join(os.path.dirname(__file__), 'shaders')):
+    with open(os.path.join(os.path.dirname(__file__), 'shaders', name)) as f:
+        ctx.shaders[name] = f.read()
 
-image = ctx.image(window.size, 'rgba8unorm', texture=False)
-depth = ctx.image(window.size, 'depth24plus', texture=False)
-image.clear_value = (0.0, 0.0, 0.0, 1.0)
+image = ctx.texture((window_width, window_height), 'rgba8unorm', multisampled=True)
+depth = ctx.texture((window_width, window_height), 'depth24plus', multisampled=True)
+framebuffer = ctx.framebuffer([image, depth])
+framebuffer.clear_color = (0.0, 0.0, 0.0, 1.0)
+color_framebuffer = ctx.framebuffer([image])
 
 uniform_buffer = ctx.buffer(size=128)
 
@@ -151,107 +209,48 @@ def set_camera(eye, target, upward):
     sideways = glm.normalize(glm.cross(forward, upward))
     upward = glm.normalize(glm.cross(sideways, forward))
     light = glm.normalize(forward * 0.1 + sideways * 2.0 + upward * 10.0)
-    camera = zengl.camera(eye, target, upward, fov=60.0, aspect=window.aspect)
+    camera = moderngl.camera(eye, target, upward, fov=60.0, aspect=window_width / window_height)
     uniform_buffer.write(struct.pack('64s3f4x3f4x', camera, *eye, *light))
 
 
 def make_object_pipeline(vertex_buffer, vertex_index, vertex_count):
-    return ctx.pipeline(
-        vertex_shader='''
-            #version 300 es
-            precision highp float;
-
-            vec3 qtransform(vec4 q, vec3 v) {
-                return v + 2.0 * cross(cross(v, q.xyz) - q.w * v, q.xyz);
-            }
-
-            layout (std140) uniform Common {
-                mat4 mvp;
-                vec4 camera_position;
-                vec4 light_direction;
-            };
-
-            uniform vec3 position;
-            uniform vec4 rotation;
-            uniform float scale;
-
-            layout (location = 0) in vec3 in_vertex;
-            layout (location = 1) in vec3 in_normal;
-            layout (location = 2) in vec3 in_color;
-
-            out vec3 v_vertex;
-            out vec3 v_normal;
-            out vec3 v_color;
-
-            void main() {
-                v_vertex = position + qtransform(rotation, in_vertex * scale);
-                v_normal = qtransform(rotation, in_normal);
-                v_color = in_color;
-                gl_Position = mvp * vec4(v_vertex, 1.0);
-            }
-        ''',
-        fragment_shader='''
-            #version 300 es
-            precision highp float;
-
-            layout (std140) uniform Common {
-                mat4 mvp;
-                vec4 camera_position;
-                vec4 light_direction;
-            };
-
-            in vec3 v_vertex;
-            in vec3 v_normal;
-            in vec3 v_color;
-
-            layout (location = 0) out vec4 out_color;
-
-            void main() {
-                float lum = dot(light_direction.xyz, normalize(v_normal)) * 0.3 + 0.7;
-                out_color = vec4(pow(v_color * lum, vec3(1.0 / 2.2)), 1.0);
-            }
-        ''',
-        layout=[
-            {
-                'name': 'Common',
-                'binding': 0,
-            },
-        ],
-        resources=[
-            {
-                'type': 'uniform_buffer',
-                'binding': 0,
-                'buffer': uniform_buffer,
-            },
-        ],
+    pipeline = ctx.pipeline(
+        'object.vert',
+        'object.frag',
+        uniform_buffers={'Common': 0},
         uniforms={
-            'position': [0.0, 0.0, 0.0],
-            'rotation': [0.0, 0.0, 0.0, 1.0],
-            'scale': 1.0,
+            'position': 'vec3',
+            'rotation': 'vec4',
+            'scale': 'float',
         },
-        framebuffer=[image, depth],
-        topology='triangles',
+        vertex_array=ctx.vertex_array(vertex_buffer.bind('3f 3f 3f', 0, 1, 2)),
+        framebuffer=framebuffer,
+        resources=ctx.resources(uniform_buffers={0: uniform_buffer}),
+        vertices=vertex_count,
+        first=vertex_index,
+        depth_test=True,
         cull_face='back',
-        vertex_buffers=zengl.bind(vertex_buffer, '3f 3f 3f', 0, 1, 2),
-        first_vertex=vertex_index,
-        vertex_count=vertex_count,
     )
+    pipeline['position'] = (0.0, 0.0, 0.0)
+    pipeline['rotation'] = (0.0, 0.0, 0.0, 1.0)
+    pipeline['scale'] = 1.0
+    return pipeline
 
 
 class ObjectRenderer:
     def __init__(self):
-        self.vertex_buffer = ctx.buffer(assets['VertexBuffer']['Objects'])
+        self.vertex_buffer = ctx.buffer(load_bytes('objects.bin'))
         self.pipelines = {
             name: make_object_pipeline(self.vertex_buffer, vertex_offset, vertex_count)
-            for name, vertex_offset, vertex_count in assets['Objects']
+            for name, vertex_offset, vertex_count in OBJECTS
         }
 
     def render(self, name, position, rotation, scale):
         pipeline = self.pipelines[name]
-        pipeline.uniforms['position'][:] = struct.pack('3f', *position)
-        pipeline.uniforms['rotation'][:] = struct.pack('4f', *glm.quat_to_vec4(rotation))
-        pipeline.uniforms['scale'][:] = struct.pack('f', scale)
-        pipeline.render()
+        pipeline['position'] = position
+        pipeline['rotation'] = glm.quat_to_vec4(rotation)
+        pipeline['scale'] = scale
+        pipeline.run()
 
 
 class BackgroundRenderer:
@@ -259,100 +258,28 @@ class BackgroundRenderer:
         self.instances = bytearray()
         self.instance = struct.Struct('4f 1f 1f 1f')
 
-        self.sprites = ctx.image((128, 128), 'rgba8unorm', array=7, data=assets['Sprites'])
+        self.sprites = ctx.texture((128, 128), 'rgba8unorm', load_image('sprites.png'), array=7)
         self.instance_buffer = ctx.buffer(size=1024 * 1024)
 
         self.pipeline = ctx.pipeline(
-            vertex_shader='''
-                #version 300 es
-                precision highp float;
-
-                vec3 qtransform(vec4 q, vec3 v) {
-                    return v + 2.0 * cross(cross(v, q.xyz) - q.w * v, q.xyz);
-                }
-
-                layout (std140) uniform Common {
-                    mat4 mvp;
-                    vec4 camera_position;
-                    vec4 light_direction;
-                };
-
-                vec2 vertices[4] = vec2[](
-                    vec2(-1.0, -1.0),
-                    vec2(-1.0, 1.0),
-                    vec2(1.0, -1.0),
-                    vec2(1.0, 1.0)
-                );
-
-                layout (location = 0) in vec4 in_rotation;
-                layout (location = 1) in float in_distance;
-                layout (location = 2) in float in_texture;
-                layout (location = 3) in float in_alpha;
-
-                out vec3 v_texcoord;
-                out float v_alpha;
-
-                void main() {
-                    v_alpha = in_alpha;
-                    v_texcoord = vec3(vertices[gl_VertexID] * 0.5 + 0.5, in_texture);
-                    vec3 vertex = qtransform(in_rotation, vec3(vertices[gl_VertexID] * 100.0, in_distance * 100.0));
-                    gl_Position = mvp * vec4(camera_position.xyz + vertex, 1.0);
-                    gl_Position.w = gl_Position.z;
-                }
-            ''',
-            fragment_shader='''
-                #version 300 es
-                precision highp float;
-                precision highp sampler2DArray;
-
-                uniform sampler2DArray Texture;
-                uniform float alpha;
-
-                in vec3 v_texcoord;
-                in float v_alpha;
-
-                layout (location = 0) out vec4 out_color;
-
-                void main() {
-                    out_color = texture(Texture, v_texcoord);
-                    out_color.a *= v_alpha * alpha;
-                }
-            ''',
-            layout=[
-                {
-                    'name': 'Common',
-                    'binding': 0,
-                },
-                {
-                    'name': 'Texture',
-                    'binding': 0,
-                },
-            ],
-            resources=[
-                {
-                    'type': 'uniform_buffer',
-                    'binding': 0,
-                    'buffer': uniform_buffer,
-                },
-                {
-                    'type': 'sampler',
-                    'binding': 0,
-                    'image': self.sprites,
-                },
-            ],
+            'background.vert',
+            'background.frag',
+            samplers={'Texture': 0},
+            uniform_buffers={'Common': 0},
+            uniforms={'alpha': 'float'},
+            vertex_array=ctx.vertex_array(self.instance_buffer.bind('4f 1f 1f 1f /i', 0, 1, 2, 3)),
+            framebuffer=color_framebuffer,
+            resources=ctx.resources(samplers={0: ctx.sampler(self.sprites)}, uniform_buffers={0: uniform_buffer}),
+            vertices=4,
+            mode='triangle_strip',
             blend={
-                'enable': True,
-                'src_color': 'src_alpha',
-                'dst_color': 'one_minus_src_alpha',
+                'src': 'src_alpha',
+                'dst': 'one_minus_src_alpha',
+                'src_alpha': 'one',
+                'dst_alpha': 'zero',
             },
-            uniforms={
-                'alpha': 1.0,
-            },
-            framebuffer=[image],
-            topology='triangle_strip',
-            vertex_buffers=zengl.bind(self.instance_buffer, '4f 1f 1f 1f /i', 0, 1, 2, 3),
-            vertex_count=4,
         )
+        self.pipeline['alpha'] = 1.0
 
     def generate(self, planets=True, exclude_home_planet=False):
         self.instances.clear()
@@ -373,19 +300,19 @@ class BackgroundRenderer:
                 self.instances.extend(self.instance.pack(*glm.quat_to_vec4(rotation), random.gauss(25.0, 5.0), i + 2, 1.0))
 
         self.instance_buffer.write(self.instances)
-        self.pipeline.instance_count = len(self.instances) // self.instance.size
+        self.pipeline.instances = len(self.instances) // self.instance.size
         self.set_alpha(1.0)
 
     def add_home_planet(self, rotation, distance):
         self.instances.extend(self.instance.pack(*glm.quat_to_vec4(rotation), distance, 3, 1.0))
         self.instance_buffer.write(self.instances)
-        self.pipeline.instance_count = len(self.instances) // self.instance.size
+        self.pipeline.instances = len(self.instances) // self.instance.size
 
     def set_alpha(self, alpha):
-        self.pipeline.uniforms['alpha'][:] = struct.pack('f', alpha)
+        self.pipeline['alpha'] = alpha
 
     def render(self):
-        self.pipeline.render()
+        self.pipeline.run()
 
 
 class SmokeRenderer:
@@ -393,91 +320,31 @@ class SmokeRenderer:
         self.instances = bytearray()
         self.instance = struct.Struct('3f 4f 1f')
 
-        self.vertex_buffer = ctx.buffer(assets['VertexBuffer']['Smoke'])
+        self.vertex_buffer = ctx.buffer(load_bytes('smoke.bin'))
         self.instance_buffer = ctx.buffer(size=1024 * 1024)
 
         self.pipeline = ctx.pipeline(
-            vertex_shader='''
-                #version 300 es
-                precision highp float;
-
-                vec3 qtransform(vec4 q, vec3 v) {
-                    return v + 2.0 * cross(cross(v, q.xyz) - q.w * v, q.xyz);
-                }
-
-                layout (std140) uniform Common {
-                    mat4 mvp;
-                    vec4 camera_position;
-                    vec4 light_direction;
-                };
-
-                layout (location = 0) in vec3 in_vertex;
-                layout (location = 1) in vec3 in_normal;
-
-                layout (location = 2) in vec3 in_position;
-                layout (location = 3) in vec4 in_rotation;
-                layout (location = 4) in float in_scale;
-
-                out vec3 v_vertex;
-                out vec3 v_normal;
-
-                void main() {
-                    v_vertex = in_position + qtransform(in_rotation, in_vertex * in_scale);
-                    v_normal = qtransform(in_rotation, in_normal);
-                    gl_Position = mvp * vec4(v_vertex, 1.0);
-                }
-            ''',
-            fragment_shader='''
-                #version 300 es
-                precision highp float;
-
-                layout (std140) uniform Common {
-                    mat4 mvp;
-                    vec4 camera_position;
-                    vec4 light_direction;
-                };
-
-                in vec3 v_vertex;
-                in vec3 v_normal;
-
-                layout (location = 0) out vec4 out_color;
-
-                void main() {
-                    float lum = dot(light_direction.xyz, normalize(v_normal)) * 0.3 + 0.7;
-                    out_color = vec4(lum, lum, lum, 1.0);
-                }
-            ''',
-            layout=[
-                {
-                    'name': 'Common',
-                    'binding': 0,
-                },
-            ],
-            resources=[
-                {
-                    'type': 'uniform_buffer',
-                    'binding': 0,
-                    'buffer': uniform_buffer,
-                },
-            ],
-            framebuffer=[image, depth],
-            topology='triangles',
+            'smoke.vert',
+            'smoke.frag',
+            uniform_buffers={'Common': 0},
+            vertex_array=ctx.vertex_array([
+                *self.vertex_buffer.bind('3f 3f', 0, 1),
+                *self.instance_buffer.bind('3f 4f 1f /i', 2, 3, 4),
+            ]),
+            framebuffer=framebuffer,
+            resources=ctx.resources(uniform_buffers={0: uniform_buffer}),
+            vertices=self.vertex_buffer.size // 24,
+            depth_test=True,
             cull_face='back',
-            vertex_buffers=[
-                *zengl.bind(self.vertex_buffer, '3f 3f', 0, 1),
-                *zengl.bind(self.instance_buffer, '3f 4f 1f /i', 2, 3, 4),
-            ],
-            vertex_count=self.vertex_buffer.size // zengl.calcsize('3f 3f'),
         )
 
     def add(self, position, rotation, scale):
-        rw, rx, ry, rz = rotation
-        self.instances.extend(self.instance.pack(*position, rx, ry, rz, rw, scale))
+        self.instances.extend(self.instance.pack(*position, *glm.quat_to_vec4(rotation), scale))
 
     def render(self):
         self.instance_buffer.write(self.instances)
-        self.pipeline.instance_count = len(self.instances) // self.instance.size
-        self.pipeline.render()
+        self.pipeline.instances = len(self.instances) // self.instance.size
+        self.pipeline.run()
         self.instances.clear()
 
 
@@ -486,86 +353,31 @@ class BeamRenderer:
         self.instances = bytearray()
         self.instance = struct.Struct('3f 4f 1f')
 
-        self.vertex_buffer = ctx.buffer(assets['VertexBuffer']['Beam'])
+        self.vertex_buffer = ctx.buffer(load_bytes('beam.bin'))
         self.instance_buffer = ctx.buffer(size=1024 * 1024)
 
         self.pipeline = ctx.pipeline(
-            vertex_shader='''
-                #version 300 es
-                precision highp float;
-
-                vec3 qtransform(vec4 q, vec3 v) {
-                    return v + 2.0 * cross(cross(v, q.xyz) - q.w * v, q.xyz);
-                }
-
-                layout (std140) uniform Common {
-                    mat4 mvp;
-                    vec4 camera_position;
-                    vec4 light_direction;
-                };
-
-                layout (location = 0) in vec3 in_vertex;
-                layout (location = 1) in int in_material;
-
-                layout (location = 2) in vec3 in_position;
-                layout (location = 3) in vec4 in_rotation;
-                layout (location = 4) in float in_scale;
-
-                flat out int v_material;
-
-                void main() {
-                    v_material = in_material;
-                    vec3 vertex = in_position + qtransform(in_rotation, in_vertex * in_scale);
-                    gl_Position = mvp * vec4(vertex, 1.0);
-                }
-            ''',
-            fragment_shader='''
-                #version 300 es
-                precision highp float;
-
-                flat in int v_material;
-
-                layout (location = 0) out vec4 out_color;
-
-                void main() {
-                    if (v_material == 1) {
-                        out_color = vec4(1.0, 0.0, 1.0, 1.0);
-                    } else {
-                        out_color = vec4(1.0, 1.0, 1.0, 1.0);
-                    }
-                }
-            ''',
-            layout=[
-                {
-                    'name': 'Common',
-                    'binding': 0,
-                },
-            ],
-            resources=[
-                {
-                    'type': 'uniform_buffer',
-                    'binding': 0,
-                    'buffer': uniform_buffer,
-                },
-            ],
-            framebuffer=[image, depth],
-            topology='triangles',
+            'beam.vert',
+            'beam.frag',
+            uniform_buffers={'Common': 0},
+            vertex_array=ctx.vertex_array([
+                *self.vertex_buffer.bind('3f 1i', 0, 1),
+                *self.instance_buffer.bind('3f 4f 1f /i', 2, 3, 4),
+            ]),
+            framebuffer=framebuffer,
+            resources=ctx.resources(uniform_buffers={0: uniform_buffer}),
+            vertices=self.vertex_buffer.size // 16,
+            depth_test=True,
             cull_face='back',
-            vertex_buffers=[
-                *zengl.bind(self.vertex_buffer, '3f 1i', 0, 1),
-                *zengl.bind(self.instance_buffer, '3f 4f 1f /i', 2, 3, 4),
-            ],
-            vertex_count=self.vertex_buffer.size // zengl.calcsize('3f 1i'),
         )
 
     def add(self, position, rotation, scale):
-        rw, rx, ry, rz = rotation
-        self.instances.extend(self.instance.pack(*position, rx, ry, rz, rw, scale))
+        self.instances.extend(self.instance.pack(*position, *glm.quat_to_vec4(rotation), scale))
 
     def render(self):
         self.instance_buffer.write(self.instances)
-        self.pipeline.instance_count = len(self.instances) // self.instance.size
-        self.pipeline.render()
+        self.pipeline.instances = len(self.instances) // self.instance.size
+        self.pipeline.run()
         self.instances.clear()
 
 
@@ -574,80 +386,37 @@ class TextRenderer:
         self.instances = bytearray()
         self.instance = struct.Struct('3f')
 
-        self.font_texture = ctx.image((32, 32), 'rgba8unorm', array=95, data=assets['Font'])
+        self.font_texture = ctx.texture((32, 32), 'rgba8unorm', load_image('font.png'), array=95)
         self.instance_buffer = ctx.buffer(size=1024 * 1024)
 
         self.pipeline = ctx.pipeline(
-            vertex_shader='''
-                #version 300 es
-                precision highp float;
-
-                #include "screen_size"
-
-                vec2 vertices[4] = vec2[](
-                    vec2(0.0, 0.0),
-                    vec2(0.0, 1.0),
-                    vec2(1.0, 0.0),
-                    vec2(1.0, 1.0)
-                );
-
-                layout (location = 0) in vec3 in_attributes;
-
-                out vec3 v_texcoord;
-
-                void main() {
-                    vec2 position = in_attributes.xy;
-                    float texture = in_attributes.z;
-                    vec2 vertex = position + vertices[gl_VertexID] * 32.0;
-                    gl_Position = vec4(vertex / screen_size * 2.0 - 1.0, 0.0, 1.0);
-                    v_texcoord = vec3(vertices[gl_VertexID], texture);
-                }
-            ''',
-            fragment_shader='''
-                #version 300 es
-                precision highp float;
-                precision highp sampler2DArray;
-
-                in vec3 v_texcoord;
-
-                uniform sampler2DArray Texture;
-
-                layout (location = 0) out vec4 out_color;
-
-                void main() {
-                    out_color = texture(Texture, v_texcoord);
-                }
-            ''',
-            includes={
-                'screen_size': f'const vec2 screen_size = vec2({float(window.size[0])}, {float(window.size[1])});',
-            },
-            layout=[
-                {
-                    'name': 'Texture',
-                    'binding': 0,
+            'text.vert',
+            'text.frag',
+            samplers={'Texture': 0},
+            uniforms={'screen_size': 'vec2'},
+            vertex_array=ctx.vertex_array(self.instance_buffer.bind('3f /i', 0)),
+            framebuffer=color_framebuffer,
+            resources=ctx.resources(
+                samplers={
+                    0: ctx.sampler(
+                        self.font_texture,
+                        wrap_x='clamp_to_edge',
+                        wrap_y='clamp_to_edge',
+                        min_filter='nearest',
+                        mag_filter='nearest',
+                    ),
                 },
-            ],
-            resources=[
-                {
-                    'type': 'sampler',
-                    'binding': 0,
-                    'image': self.font_texture,
-                    'wrap_x': 'clamp_to_edge',
-                    'wrap_y': 'clamp_to_edge',
-                    'min_filter': 'nearest',
-                    'mag_filter': 'nearest',
-                },
-            ],
+            ),
+            vertices=4,
+            mode='triangle_strip',
             blend={
-                'enable': True,
-                'src_color': 'src_alpha',
-                'dst_color': 'one_minus_src_alpha',
+                'src': 'src_alpha',
+                'dst': 'one_minus_src_alpha',
+                'src_alpha': 'one',
+                'dst_alpha': 'zero',
             },
-            framebuffer=[image],
-            topology='triangle_strip',
-            vertex_buffers=zengl.bind(self.instance_buffer, '3f /i', 0),
-            vertex_count=4,
         )
+        self.pipeline['screen_size'] = (window_width, window_height)
 
     def line(self, x, y, text):
         for i in range(len(text)):
@@ -655,8 +424,8 @@ class TextRenderer:
 
     def render(self):
         self.instance_buffer.write(self.instances)
-        self.pipeline.instance_count = len(self.instances) // self.instance.size
-        self.pipeline.render()
+        self.pipeline.instances = len(self.instances) // self.instance.size
+        self.pipeline.run()
         self.instances.clear()
 
 
@@ -665,80 +434,29 @@ class SpriteRenderer:
         self.instances = bytearray()
         self.instance = struct.Struct('2f 1f 2f 4f')
 
-        self.texture = ctx.image((512, 512), 'rgba8unorm', data=assets['UI']['Texture'])
-        self.sprites = assets['UI']['Sprites']
+        self.texture = ctx.texture((512, 512), 'rgba8unorm', load_image('ui.png'))
+        self.sprites = UI_SPRITES
 
         self.instance_buffer = ctx.buffer(size=1024 * 1024)
 
         self.pipeline = ctx.pipeline(
-            vertex_shader='''
-                #version 300 es
-                precision highp float;
-
-                #include "screen_size"
-
-                vec2 vertices[4] = vec2[](
-                    vec2(0.0, 0.0),
-                    vec2(0.0, 1.0),
-                    vec2(1.0, 0.0),
-                    vec2(1.0, 1.0)
-                );
-
-                layout (location = 0) in vec2 in_position;
-                layout (location = 1) in float in_rotation;
-                layout (location = 2) in vec2 in_size;
-                layout (location = 3) in vec4 in_texcoords;
-
-                out vec2 v_texcoord;
-
-                void main() {
-                    mat2 rotation = mat2(cos(in_rotation), -sin(in_rotation), sin(in_rotation), cos(in_rotation));
-                    vec2 vertex = in_position + rotation * (in_size * (vertices[gl_VertexID] - 0.5));
-                    v_texcoord = mix(in_texcoords.xy, in_texcoords.zw, vertices[gl_VertexID]);
-                    gl_Position = vec4(vertex / screen_size * 2.0 - 1.0, 0.0, 1.0);
-                }
-            ''',
-            fragment_shader='''
-                #version 300 es
-                precision highp float;
-                precision highp sampler2D;
-
-                uniform sampler2D Texture;
-
-                in vec2 v_texcoord;
-
-                layout (location = 0) out vec4 out_color;
-
-                void main() {
-                    out_color = texture(Texture, v_texcoord);
-                }
-            ''',
-            includes={
-                'screen_size': f'const vec2 screen_size = vec2({float(window.size[0])}, {float(window.size[1])});',
-            },
-            layout=[
-                {
-                    'name': 'Texture',
-                    'binding': 0,
-                },
-            ],
-            resources=[
-                {
-                    'type': 'sampler',
-                    'binding': 0,
-                    'image': self.texture,
-                },
-            ],
+            'sprite.vert',
+            'sprite.frag',
+            samplers={'Texture': 0},
+            uniforms={'screen_size': 'vec2'},
+            vertex_array=ctx.vertex_array(self.instance_buffer.bind('2f 1f 2f 4f /i', 0, 1, 2, 3)),
+            framebuffer=color_framebuffer,
+            resources=ctx.resources(samplers={0: ctx.sampler(self.texture)}),
+            vertices=4,
+            mode='triangle_strip',
             blend={
-                'enable': True,
-                'src_color': 'src_alpha',
-                'dst_color': 'one_minus_src_alpha',
+                'src': 'src_alpha',
+                'dst': 'one_minus_src_alpha',
+                'src_alpha': 'one',
+                'dst_alpha': 'zero',
             },
-            framebuffer=[image],
-            topology='triangle_strip',
-            vertex_buffers=zengl.bind(self.instance_buffer, '2f 1f 2f 4f /i', 0, 1, 2, 3),
-            vertex_count=4,
         )
+        self.pipeline['screen_size'] = (window_width, window_height)
 
     def add(self, name, position, rotation):
         size, texcoords = self.sprites[name]
@@ -746,8 +464,8 @@ class SpriteRenderer:
 
     def render(self):
         self.instance_buffer.write(self.instances)
-        self.pipeline.instance_count = len(self.instances) // self.instance.size
-        self.pipeline.render()
+        self.pipeline.instances = len(self.instances) // self.instance.size
+        self.pipeline.run()
         self.instances.clear()
 
 
@@ -764,7 +482,7 @@ class Beam:
         self.owner = owner
         self.position = position
         self.velocity = velocity
-        self.rotation = tuple(quat_look_at(velocity, (0.0, 0.0, 1.0)))
+        self.rotation = quat_look_at(velocity, (0.0, 0.0, 1.0))
         self.life = 200
         self.alive = True
 
@@ -781,7 +499,7 @@ class ShipSmoke:
     def __init__(self, position, velocity):
         self.position = position
         self.velocity = velocity
-        self.rotation = tuple(random_rotation())
+        self.rotation = random_rotation()
         self.size = random.random() * 0.6 + 0.9
         self.counter = 90
         self.alive = True
@@ -962,13 +680,13 @@ class SpaceShipControl:
         self.space_ship = space_ship
 
     def update(self):
-        yaw = -1.0 if window.key_down('left') else 1.0 if window.key_down('right') else 0.0
-        pitch = -1.0 if window.key_down('up') else 1.0 if window.key_down('down') else 0.0
-        roll = -1.0 if window.key_down('turn_left') else 1.0 if window.key_down('turn_right') else 0.0
-        yaw += window.mouse[0] / 50.0
-        pitch += window.mouse[1] / 50.0
+        yaw = -1.0 if user_input.key_down('left') else 1.0 if user_input.key_down('right') else 0.0
+        pitch = -1.0 if user_input.key_down('up') else 1.0 if user_input.key_down('down') else 0.0
+        roll = -1.0 if user_input.key_down('turn_left') else 1.0 if user_input.key_down('turn_right') else 0.0
+        yaw += user_input.mouse[0] / 50.0
+        pitch += user_input.mouse[1] / 50.0
         self.space_ship.user_input = glm.vec3(yaw, pitch, roll)
-        self.space_ship.shooting = window.key_down('shoot')
+        self.space_ship.shooting = user_input.key_down('shoot')
 
 
 class World:
@@ -977,8 +695,7 @@ class World:
         self.listener = glm.vec3(0.0, 0.0, 0.0)
 
     def nearby(self, position, radius):
-        radius2 = radius * radius
-        return [obj for obj in self.game_objects if type(obj) is not ShipSmoke and glm.distance2(obj.position, position) <= radius2]
+        return [obj for obj in self.game_objects if glm.distance(obj.position, position) <= radius]
 
     def add(self, obj):
         self.game_objects.append(obj)
@@ -1089,6 +806,17 @@ class Wind:
         pass
 
 
+class Start:
+    def render(self):
+        text_renderer.line(window_width / 2 - 100, window_height / 2, 'click to start')
+        text_renderer.render()
+        if user_input.any_input:
+            g.scene = Intro()
+        if user_input.key_pressed('escape') and sys.platform != 'emscripten':
+            pygame.quit()
+            raise SystemExit
+
+
 class Intro:
     def __init__(self):
         self.frame = 0
@@ -1103,7 +831,7 @@ class Intro:
         self.view = ry(-rotation_speed) * self.view
         background_renderer.set_alpha(min(max((self.frame - 150.0) / 120.0, 0.0), 1.0))
 
-        if window.key_pressed('space') or window.key_pressed('escape'):
+        if user_input.key_pressed('confirm') or user_input.key_pressed('escape'):
             g.scene = Base('SpaceShip0')
 
         lines = [
@@ -1130,7 +858,7 @@ class Intro:
             text_renderer.line(100, 180 - (i - len(show)) * 30, text)
 
         if self.frame > 2000:
-            text_renderer.line(window.size[0] / 2 - 180, 100, 'press [SPACE] to continue')
+            text_renderer.line(window_width / 2 - 180, 100, 'press [ENTER] to continue')
 
         set_camera(glm.vec3(0.0, 0.0, 0.0), self.view, glm.cross(self.view, (0.0, 1.0, 0.0)))
         background_renderer.render()
@@ -1145,8 +873,11 @@ class Outro:
         self.frame += 1
         background_renderer.set_alpha(min(max(1.0 - (self.frame - 0.0) / 30.0, 0.0), 1.0))
         background_renderer.render()
+        if self.frame == 60 and sys.platform != 'emscripten':
+            pygame.quit()
+            raise SystemExit
         if self.frame == 60:
-            exit()
+            g.scene = Start()
 
 
 class Base:
@@ -1172,21 +903,25 @@ class Base:
         speaker.update()
         if self.frame % 100 == 0:
             speaker.play_hover()
-        self.view = (self.view[0] + window.mouse[0] * 0.001, self.view[1] + window.mouse[1] * 0.001)
+        self.view = (self.view[0] + user_input.mouse[0] * 0.001, self.view[1] + user_input.mouse[1] * 0.001)
         self.view = min(max(self.view[0], -1.0), 1.0), min(max(self.view[1], -0.5), 0.5)
         self.frame += 1
 
         if self.leaving:
-            text_renderer.line(window.size[0] / 2.0 - 180, window.size[1] / 2.0 + 120, 'Exit the game?')
-            text_renderer.line(window.size[0] / 2.0 - 180, window.size[1] / 2.0 + 70, 'press [SPACE] to exit')
-            text_renderer.line(window.size[0] / 2.0 - 180, window.size[1] / 2.0 + 40, 'press [ENTER] to continue')
-            if window.key_pressed('space'):
+            text_renderer.line(window_width / 2.0 - 180, window_height / 2.0 + 120, 'Exit the game?')
+            text_renderer.line(window_width / 2.0 - 180, window_height / 2.0 + 70, 'press [ESCAPE] to exit')
+            text_renderer.line(window_width / 2.0 - 180, window_height / 2.0 + 40, 'press [ENTER] to continue')
+            if user_input.key_pressed('escape'):
+                speaker.reset()
                 g.scene = Outro()
+            elif user_input.key_pressed('confirm'):
+                self.leaving = False
+                user_input.keys.discard('confirm')
         else:
-            text_renderer.line(window.size[0] / 2 - 180, 100, 'press [SPACE] to start')
+            text_renderer.line(window_width / 2 - 180, 100, 'press [ENTER] to start')
 
-        if window.key_pressed('escape'):
-            self.leaving = not self.leaving
+        if user_input.key_pressed('escape'):
+            self.leaving = True
 
         self.world.update(glm.vec3(0.0, 0.0, 0.0))
 
@@ -1198,17 +933,17 @@ class Base:
         self.world.render()
 
         if not self.leaving:
-            if window.key_pressed('left'):
+            if user_input.key_pressed('left'):
                 self.space_ship_model = self.ships[(self.ships.index(self.space_ship_model) - 1) % len(self.ships)]
                 self.world.add(Explosion((0.0, 0.0, 0.6), 20))
                 speaker.play_explosion()
 
-            if window.key_pressed('right'):
+            if user_input.key_pressed('right'):
                 self.space_ship_model = self.ships[(self.ships.index(self.space_ship_model) + 1) % len(self.ships)]
                 speaker.play_explosion()
                 self.world.add(Explosion((0.0, 0.0, 0.6), 20))
 
-            if window.key_pressed('space'):
+            if user_input.key_pressed('confirm'):
                 if g.total_score > 0:
                     g.scene = Play(self.space_ship_model)
                 else:
@@ -1220,8 +955,8 @@ class Base:
         if self.leaving:
             smoke_renderer.instances.clear()
 
-        text_renderer.line(window.size[0] - 300, window.size[1] - 50, f'Dark Matter: {g.total_score}')
-        text_renderer.line(window.size[0] - 300, window.size[1] - 80, f'Unlocked Ships: {self.unlocked_ships}')
+        text_renderer.line(window_width - 300, window_height - 50, f'Dark Matter: {g.total_score}')
+        text_renderer.line(window_width - 300, window_height - 80, f'Unlocked Ships: {self.unlocked_ships}')
 
         smoke_renderer.render()
         beam_renderer.render()
@@ -1229,7 +964,7 @@ class Base:
 
 
 def render_minimap(space_ship, world):
-    x, y = window.size[0] - 150, 150
+    x, y = window_width - 150, 150
     sprite_renderer.add('Minimap', (x, y), 0.0)
     p = space_ship.position
     r = glm.inverse(space_ship.rotation)
@@ -1278,24 +1013,27 @@ class Play:
         self.frame += 1
 
         if not self.leaving and not self.space_ship.alive:
-            text_renderer.line(window.size[0] / 2.0 - 180, window.size[1] / 2.0 + 120, 'Game over')
-            text_renderer.line(window.size[0] / 2.0 - 180, window.size[1] / 2.0 + 70, 'press [SPACE] to exit')
-            if window.key_pressed('space'):
+            text_renderer.line(window_width / 2.0 - 180, window_height / 2.0 + 120, 'Game over')
+            text_renderer.line(window_width / 2.0 - 180, window_height / 2.0 + 70, 'press [ENTER] to exit')
+            if user_input.key_pressed('confirm'):
                 g.total_score += self.space_ship.canisters_collected
                 save_score(g.total_score)
                 g.scene = Base(self.space_ship.space_ship_model)
 
         if self.leaving:
-            text_renderer.line(window.size[0] / 2.0 - 180, window.size[1] / 2.0 + 120, 'Abort mission?')
-            text_renderer.line(window.size[0] / 2.0 - 180, window.size[1] / 2.0 + 70, 'press [SPACE] to exit')
-            text_renderer.line(window.size[0] / 2.0 - 180, window.size[1] / 2.0 + 40, 'press [ENTER] to continue')
-            if window.key_pressed('space'):
+            text_renderer.line(window_width / 2.0 - 180, window_height / 2.0 + 120, 'Abort mission?')
+            text_renderer.line(window_width / 2.0 - 180, window_height / 2.0 + 70, 'press [ESCAPE] to exit')
+            text_renderer.line(window_width / 2.0 - 180, window_height / 2.0 + 40, 'press [ENTER] to continue')
+            if user_input.key_pressed('escape'):
                 g.total_score += self.space_ship.canisters_collected
                 save_score(g.total_score)
                 g.scene = Base(self.space_ship.space_ship_model)
+            elif user_input.key_pressed('confirm'):
+                self.leaving = False
+                user_input.keys.discard('confirm')
 
-        if window.key_pressed('escape'):
-            self.leaving = not self.leaving
+        if user_input.key_pressed('escape'):
+            self.leaving = True
 
         self.controller.update()
 
@@ -1312,9 +1050,9 @@ class Play:
         render_minimap(self.space_ship, self.world)
         sprite_renderer.render()
 
-        text_renderer.line(window.size[0] - 250, window.size[1] - 50, f'Score: {self.space_ship.canisters_collected}')
-        text_renderer.line(window.size[0] - 250, window.size[1] - 80, f'Canisters: {sum(1 for x in self.world.game_objects if type(x) is Canister)}')
-        text_renderer.line(window.size[0] - 250, window.size[1] - 110, f'Rivals: {sum(1 for x in self.world.game_objects if type(x) is WanderingShip)}')
+        text_renderer.line(window_width - 250, window_height - 50, f'Score: {self.space_ship.canisters_collected}')
+        text_renderer.line(window_width - 250, window_height - 80, f'Canisters: {sum(1 for x in self.world.game_objects if type(x) is Canister)}')
+        text_renderer.line(window_width - 250, window_height - 110, f'Rivals: {sum(1 for x in self.world.game_objects if type(x) is WanderingShip)}')
         text_renderer.render()
 
 
@@ -1337,36 +1075,42 @@ class Tutorial:
             speaker.play_hover()
         self.frame += 1
 
-        cx, cy = window.size[0] / 2.0, window.size[1] / 2.0
+        cx, cy = window_width / 2.0, window_height / 2.0
 
         if self.leaving:
             text_renderer.line(cx - 180, cy + 120, 'Abort mission?')
-            text_renderer.line(cx - 180, cy + 70, 'press [SPACE] to exit')
+            text_renderer.line(cx - 180, cy + 70, 'press [ESCAPE] to exit')
             text_renderer.line(cx - 180, cy + 40, 'press [ENTER] to continue')
-            if window.key_pressed('space'):
+            if user_input.key_pressed('escape'):
                 g.total_score += self.space_ship.canisters_collected
                 save_score(g.total_score)
                 g.scene = Base(self.space_ship.space_ship_model)
+            elif user_input.key_pressed('confirm'):
+                self.leaving = False
+                user_input.keys.discard('confirm')
 
         elif self.hint == 0:
             text_renderer.line(cx - 220, cy + 100 + 220, 'Welcome to the Tutorial')
-            text_renderer.line(cx - 220, cy + 100 + 130, 'For the next hint press [SPACE]')
-            text_renderer.line(cx - 220, cy + 100 + 100, 'To quit anytime press [ENTER]')
+            text_renderer.line(cx - 220, cy + 100 + 130, 'For the next hint press [ENTER]')
+            text_renderer.line(cx - 220, cy + 100 + 100, 'To quit anytime press [ESCAPE]')
 
         elif self.hint == 1:
             text_renderer.line(cx - 220, cy + 100 + 220, 'You can now control the ship')
-            text_renderer.line(cx - 220, cy + 100 + 130, 'Use the mouse for smooth navigation')
-            text_renderer.line(cx - 220, cy + 100 + 100, 'Click to shoot laser beams')
+            text_renderer.line(cx - 220, cy + 100 + 130, 'Steer with [WASD] or drag the mouse')
+            text_renderer.line(cx - 220, cy + 100 + 100, 'Press [SPACE] to shoot laser beams')
+            text_renderer.line(cx - 220, cy + 100 + 40, 'press [ENTER] for the next hint')
 
         elif self.hint == 2:
             text_renderer.line(cx - 300, cy + 100 + 220, 'Your stats are tracked up top')
             text_renderer.line(cx - 300, cy + 100 + 130, 'The goal is to collect canisters of Dark Matter')
             text_renderer.line(cx - 300, cy + 100 + 100, 'For every 20 canisters a new Space Ship is unlocked')
+            text_renderer.line(cx - 300, cy + 100 + 40, 'press [ENTER] for the next hint')
 
         elif self.hint == 3:
             text_renderer.line(cx - 220, cy + 100 + 220, 'There is a minimap in the corner')
             text_renderer.line(cx - 220, cy + 100 + 130, 'The minimap shows the nearby canisters')
             text_renderer.line(cx - 220, cy + 100 + 100, 'Collect at least one canister')
+            text_renderer.line(cx - 220, cy + 100 + 40, 'press [ENTER] for the next hint')
 
         elif self.hint == 4:
             pass
@@ -1375,6 +1119,7 @@ class Tutorial:
             text_renderer.line(cx - 300, cy + 100 + 220, 'Don\'t you think I give you all these canisters for free?')
             text_renderer.line(cx - 300, cy + 100 + 130, 'Your rivals also need this valuable Dark Matter')
             text_renderer.line(cx - 300, cy + 100 + 100, 'You can shoot them down you know')
+            text_renderer.line(cx - 300, cy + 100 + 40, 'press [ENTER] for the next hint')
 
         elif self.hint == 6:
             pass
@@ -1382,9 +1127,9 @@ class Tutorial:
         elif self.hint == 7:
             text_renderer.line(cx - 180, cy + 180, 'Congratulations!')
             text_renderer.line(cx - 180, cy + 130, 'You have completed the tutorial')
-            text_renderer.line(cx - 180, cy + 40, 'press [SPACE] to continue')
+            text_renderer.line(cx - 180, cy + 40, 'press [ENTER] to continue')
 
-        if window.key_pressed('space') and self.hint != 4 and self.hint != 6:
+        if user_input.key_pressed('confirm') and self.hint != 4 and self.hint != 6:
             if self.hint == 3:
                 for _ in range(150):
                     canister = Canister()
@@ -1409,8 +1154,8 @@ class Tutorial:
 
             self.hint += 1
 
-        if window.key_pressed('escape'):
-            self.leaving = not self.leaving
+        if user_input.key_pressed('escape'):
+            self.leaving = True
 
         if self.hint >= 1 and self.hint != 5:
             self.controller.update()
@@ -1440,9 +1185,9 @@ class Tutorial:
         beam_renderer.render()
 
         if self.hint >= 2:
-            text_renderer.line(window.size[0] - 250, window.size[1] - 50, f'Score: {self.space_ship.canisters_collected}')
-            text_renderer.line(window.size[0] - 250, window.size[1] - 80, f'Canisters: {canisters}')
-            text_renderer.line(window.size[0] - 250, window.size[1] - 110, f'Rivals: {rivals}')
+            text_renderer.line(window_width - 250, window_height - 50, f'Score: {self.space_ship.canisters_collected}')
+            text_renderer.line(window_width - 250, window_height - 80, f'Canisters: {canisters}')
+            text_renderer.line(window_width - 250, window_height - 110, f'Rivals: {rivals}')
 
         if self.hint >= 3:
             render_minimap(self.space_ship, self.world)
@@ -1452,17 +1197,49 @@ class Tutorial:
 
 
 class g:
-    scene = Intro()
+    scene = Start()
     total_score = load_score()
 
 
-def render():
-    window.update()
-    ctx.new_frame()
-    image.clear()
-    depth.clear()
+def frame():
+    user_input.prev_keys = user_input.keys.copy()
+    user_input.mouse = [0, 0]
+    user_input.any_input = False
+
+    for event in pygame.event.get():
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 or event.type == pygame.KEYDOWN and event.key == pygame.K_RETURN:
+            user_input.any_input = True
+
+        if event.type == pygame.QUIT:
+            pygame.quit()
+            raise SystemExit
+
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            user_input.dragging = True
+
+        if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            user_input.dragging = False
+
+        if event.type == pygame.KEYDOWN:
+            user_input.keys.add(KEYS.get(event.key, None))
+
+        if event.type == pygame.KEYUP:
+            user_input.keys.discard(KEYS.get(event.key, None))
+
+    if user_input.dragging:
+        mx, my = pygame.mouse.get_pos()
+        mx, my = (mx - window_width / 2.0) * 0.4, (window_height / 2.0 - my) * 0.4
+        ml = math.sqrt(mx * mx + my * my)
+        if ml > 5.0:
+            scale = min(ml - 5.0, 50.0) / 50.0
+            scale = scale * scale * 50.0 / ml
+            user_input.mouse = [mx * scale, my * scale]
+
+    ctx.start_frame()
+    framebuffer.clear()
 
     g.scene.render()
 
-    image.blit()
-    ctx.end_frame()
+    ctx.present(image)
+    pygame.display.flip()
+

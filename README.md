@@ -2,53 +2,38 @@
 
 This is [my entry](https://pyweek.org/e/szabolcsdombi) for [PyWeek 36](https://pyweek.org/36/).
 
+Ported to the web with [pygame-ce](https://github.com/pygame-community/pygame-ce), [moderngl](https://github.com/moderngl/moderngl) and [pgweb](https://github.com/szabolcsdombi/pgweb), the same code runs on desktop and in the browser.
+The original source of the entry is at [ecfe062](https://github.com/szabolcsdombi/pyweek-36/tree/ecfe062f3c11f72b8fa8a7f3a9cc2865d7ff20e8), tagged [2023-09-23](https://github.com/szabolcsdombi/pyweek-36/releases/tag/2023-09-23).
+
 ```
 pip install -r requirements.txt
+python desktop.py
 ```
 
-Download the [assets.pickle](https://github.com/szabolcsdombi/pyweek-36/releases/download/2023-09-23/assets.pickle) and place it next to the `run_game.py`
+```
+python desktop.py --no-fullscreen
+```
+
+Play in the browser:
 
 ```
-python run_game.py
+podman build . -t pyweek-36 && podman run --rm -p 8000:80 pyweek-36
 ```
 
 - [download](https://github.com/szabolcsdombi/pyweek-36/releases)
 - [watch](https://youtu.be/04alBvihDqk)
 
-## Troubleshooting
+## Controls
 
-Ubuntu users need a [very sad audio fix](https://github.com/szabolcsdombi/pyweek-36/commit/5470a616faa9f2b2cd9f3a9b115efac1225fd303) for https://github.com/szabolcsdombi/pyweek-36/issues/1 and https://github.com/szabolcsdombi/pyweek-36/issues/2
-
-For the fix please install [OpenAL](https://www.openal.org/) and [modernal](https://pypi.org/project/modernal/)
-
-```
-sudo apt-get install libopenal-dev
-pip install modernal==0.9.0
-```
-
-It is possible to play without audio:
-
-```
-python run_game.py --no-audio
-```
-
-It is possible to play without fullscreen:
-
-```
-python run_game.py --no-fullscreen
-```
-
-It is possible to play without a mouse:
-
-Move: <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>
+Steer: <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or drag the mouse
 Turn: <kbd>Q</kbd> <kbd>E</kbd>
-Shoot: <kbd>CTRL</kbd>
+Shoot: <kbd>SPACE</kbd>
+Confirm: <kbd>ENTER</kbd>
+Menu: <kbd>ESCAPE</kbd>
 
 It is possible to reset the game by deleting the score.txt
 
 It is possible to unlock all ships by modifying the score.txt
-
-It is not possible to play without the asset file.
 
 ## Story
 
@@ -67,8 +52,9 @@ Join Captain Starbreaker on the "Nebula Harvester" and help save the galaxy.
 
 ## Modules
 
-- [pyglet](https://github.com/pyglet/pyglet)
-- [zengl](https://github.com/szabolcsdombi/zengl)
+- [pygame-ce](https://github.com/pygame-community/pygame-ce)
+- [pgweb](https://github.com/szabolcsdombi/pgweb)
+- [moderngl](https://github.com/moderngl/moderngl)
 - [pyglm](https://github.com/Zuzu-Typ/PyGLM)
 
 ## Music
@@ -112,3 +98,5 @@ Join Captain Starbreaker on the "Nebula Harvester" and help save the galaxy.
 ## Day 5
 
 https://github.com/szabolcsdombi/pyweek-36/assets/11232402/107a5568-6636-49ed-8dd7-61a0c70e3769
+
+![](https://t.dombi.dev/t.svg?for=pyweek-36-readme)
